@@ -13,6 +13,8 @@ from app.core.database import build_async_engine_and_session_factory
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, set_request_id
 from app.core.redis import build_async_redis_client
+from app.modules.auth.router import router as auth_router
+from app.modules.health.router import router as health_router
 
 
 def _build_lifespan(
@@ -51,6 +53,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         docs_url="/docs" if settings.APP_ENV != "production" else None,
         redoc_url="/redoc" if settings.APP_ENV != "production" else None,
     )
+    app.state.settings = settings
 
     @app.middleware("http")
     async def request_id_middleware(
@@ -80,4 +83,6 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     )
 
     register_exception_handlers(app)
+    app.include_router(health_router, prefix=settings.API_V1_PREFIX)
+    app.include_router(auth_router, prefix=settings.API_V1_PREFIX)
     return app

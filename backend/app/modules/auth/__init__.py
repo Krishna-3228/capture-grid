@@ -1,0 +1,1 @@
+"""Single-user authentication module."""
