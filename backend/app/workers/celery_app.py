@@ -51,6 +51,7 @@ def create_celery_app(settings: Settings | None = None) -> Celery:
         task_acks_late=True,
         worker_prefetch_multiplier=1,
         task_reject_on_worker_lost=True,
+        broker_connection_retry_on_startup=True,
         task_serializer="json",
         result_serializer="json",
         accept_content=["json"],
