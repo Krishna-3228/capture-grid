@@ -15,6 +15,7 @@ from app.core.logging import configure_logging, set_request_id
 from app.core.redis import build_async_redis_client
 from app.modules.auth.router import router as auth_router
 from app.modules.health.router import router as health_router
+from app.modules.jobs.router import router as jobs_router
 
 
 def _build_lifespan(
@@ -85,4 +86,5 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     register_exception_handlers(app)
     app.include_router(health_router, prefix=settings.API_V1_PREFIX)
     app.include_router(auth_router, prefix=settings.API_V1_PREFIX)
+    app.include_router(jobs_router, prefix=settings.API_V1_PREFIX)
     return app
