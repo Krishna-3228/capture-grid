@@ -9,6 +9,8 @@ export const AUTH_ME_QUERY_KEY = ["auth", "me"] as const;
 
 export function useAuthSession() {
   const setSession = useAuthStore((state) => state.setSession);
+  const setSessionError = useAuthStore((state) => state.setSessionError);
+  const clearSession = useAuthStore((state) => state.clearSession);
 
   const query = useQuery<AuthSessionResponse, ApiClientError>({
     queryKey: AUTH_ME_QUERY_KEY,
@@ -27,14 +29,14 @@ export function useAuthSession() {
         username: query.data.username,
         authMode: query.data.auth_mode,
       });
-    } else if (query.isError) {
-      setSession({
-        authenticated: false,
-        username: null,
-        authMode: "single_user",
-      });
+    } else if (query.isError && query.error) {
+      if (query.error.status === 401) {
+        clearSession();
+      } else {
+        setSessionError(query.error.message);
+      }
     }
-  }, [query.data, query.isError, setSession]);
+  }, [query.data, query.isError, query.error, setSession, setSessionError, clearSession]);
 
   return query;
 }

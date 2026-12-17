@@ -1,7 +1,9 @@
 # CaptureGrid — Database Design
 
-> **Document Status:** Phase 0 — Frozen Implementation Specification  
+> **Document Status:** Phase 0 Specification (Frozen) | **Implemented Migrations:** `0001_phase1_core_tables` (`app_settings`, `background_jobs`)  
 > **Database Engine:** PostgreSQL 16 (managed via SQLAlchemy 2.0 ORM and Alembic migrations)
+
+> **Phase 1 Implementation Notes:** Only `app_settings` (with seeded singleton row `id = 1`) and `background_jobs` exist in revision `0001_phase1_core_tables`. Tables in Sections `3.2`–`3.13`, `3.15`, and `3.16` remain frozen specifications for Phases 2–5. SQLAlchemy `MetaData` naming conventions prefix check constraints cleanly in PostgreSQL (`ck_app_settings_singleton_id` and `ck_background_jobs_valid_status`).
 
 ---
 

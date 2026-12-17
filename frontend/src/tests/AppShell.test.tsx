@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { AxiosAdapter, InternalAxiosRequestConfig } from "axios";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
-import { AppRoutes } from "@/App";
+import { AppRoutes, default as App } from "@/App";
 import { ApiClientError, api } from "@/lib/api";
 import { useAuthStore } from "@/stores/authStore";
 
@@ -153,6 +153,178 @@ describe("CaptureGrid Phase 1 AppShell & Auth Routing", () => {
       expect(useAuthStore.getState().authenticated).toBe(false);
     } finally {
       api.defaults.adapter = originalAdapter;
+    }
+  });
+
+  it("displays inline error on login failure and clears session on logout", async () => {
+    useAuthStore.getState().setSession({
+      authenticated: false,
+      username: null,
+      authMode: "single_user",
+    });
+
+    const postSpy = vi
+      .spyOn(api, "post")
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          status: 401,
+          code: "INVALID_CREDENTIALS",
+          message: "Invalid username or password.",
+        }),
+      )
+      .mockResolvedValueOnce({
+        data: { authenticated: true, username: "operator", auth_mode: "single_user" },
+      })
+      .mockResolvedValueOnce({ data: { authenticated: false } });
+
+    const getSpy = vi.spyOn(api, "get").mockResolvedValue({
+      data: { items: [], total: 0, page: 1, page_size: 25, total_pages: 0 },
+    });
+
+    try {
+      renderWithProviders("/");
+
+      fireEvent.change(screen.getByLabelText("Password"), {
+        target: { value: "wrong-password" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+      await waitFor(() => {
+        expect(screen.getByRole("alert")).toHaveTextContent("Invalid username or password.");
+      });
+
+      fireEvent.change(screen.getByLabelText("Password"), {
+        target: { value: "valid-password" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+      await waitFor(() => {
+        expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "Logout" }));
+
+      await waitFor(() => {
+        expect(screen.getByText("CaptureGrid Sign In")).toBeInTheDocument();
+      });
+      expect(useAuthStore.getState().authenticated).toBe(false);
+    } finally {
+      postSpy.mockRestore();
+      getSpy.mockRestore();
+    }
+  });
+
+  it("distinguishes 401 unauthenticated from 5xx/network outage and supports retry", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+
+    const getSpy = vi
+      .spyOn(api, "get")
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          status: 503,
+          code: "AUTH_STORE_UNAVAILABLE",
+          message: "Authentication revocation store unavailable.",
+        }),
+      )
+      .mockResolvedValueOnce({
+        data: { authenticated: true, username: "operator", auth_mode: "single_user" },
+      })
+      .mockResolvedValueOnce({
+        data: { items: [], total: 0, page: 1, page_size: 25, total_pages: 0 },
+      });
+
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={["/"]}>
+            <App />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      // Should surface connection error rather than redirecting to /login
+      await waitFor(() => {
+        expect(screen.getByText("Backend Connection Error")).toBeInTheDocument();
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Authentication revocation store unavailable.",
+      );
+      expect(useAuthStore.getState().sessionStatus).toBe("error");
+
+      // Retrying connection recovers cleanly to Dashboard
+      fireEvent.click(screen.getByRole("button", { name: "Retry Connection" }));
+      await waitFor(() => {
+        expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+      });
+      expect(useAuthStore.getState().sessionStatus).toBe("authenticated");
+    } finally {
+      getSpy.mockRestore();
+    }
+  });
+
+  it("preserves active session on background 5xx/network error and treats 401 as unauthenticated", async () => {
+    useAuthStore.getState().setSession({
+      authenticated: true,
+      username: "operator",
+      authMode: "single_user",
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+
+    const getSpy = vi.spyOn(api, "get").mockImplementation(async (url) => {
+      if (url === "/auth/me") {
+        throw new ApiClientError({
+          code: "NETWORK_ERROR",
+          message: "Network Error",
+        });
+      }
+      return {
+        data: { items: [], total: 0, page: 1, page_size: 25, total_pages: 0 },
+      };
+    });
+
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={["/"]}>
+            <App />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          "Connection warning: unable to refresh session status (Network Error).",
+        );
+      });
+      expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+      expect(useAuthStore.getState().authenticated).toBe(true);
+
+      // Explicit 401 on /auth/me clears session cleanly and redirects to /login
+      getSpy.mockRejectedValueOnce(
+        new ApiClientError({
+          status: 401,
+          code: "UNAUTHENTICATED",
+          message: "Authentication required.",
+        }),
+      );
+      await queryClient.refetchQueries({ queryKey: ["auth", "me"] });
+      await waitFor(() => {
+        expect(screen.getByText("CaptureGrid Sign In")).toBeInTheDocument();
+      });
+      expect(useAuthStore.getState().sessionStatus).toBe("unauthenticated");
+    } finally {
+      getSpy.mockRestore();
     }
   });
 });

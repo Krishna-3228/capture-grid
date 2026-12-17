@@ -1,6 +1,7 @@
 # CaptureGrid — Project Overview
 
 > **Document Status:** Phase 0 — Frozen Implementation Specification (Approved)  
+> **Implementation Progress:** Phase 1 Complete (Foundation, Auth, Jobs & Shell); Phases 2–6 Planned  
 > **Scope:** Business context, functional & non-functional requirements, external integration constraints, and confirmed requirements vs. approved design decisions.
 
 ---

@@ -31,6 +31,8 @@ const NAV_ITEMS = [
 export function AppShell() {
   const username = useAuthStore((state) => state.username);
   const authMode = useAuthStore((state) => state.authMode);
+  const sessionStatus = useAuthStore((state) => state.sessionStatus);
+  const sessionError = useAuthStore((state) => state.sessionError);
   const { logoutMutation } = useAuthActions();
   const { activeJobsCount } = useJobs();
 
@@ -101,6 +103,15 @@ export function AppShell() {
         </header>
 
         <main className="flex-1 p-6">
+          {sessionStatus === "error" && (
+            <div
+              role="alert"
+              className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive"
+            >
+              Connection warning: unable to refresh session status (
+              {sessionError ?? "server unavailable"}).
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

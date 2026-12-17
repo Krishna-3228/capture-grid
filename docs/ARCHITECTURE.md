@@ -1,6 +1,6 @@
 # CaptureGrid — System Architecture
 
-> **Document Status:** Phase 0 — Frozen Implementation Specification  
+> **Document Status:** Phase 0 Specification (Frozen) | **Phase 1 Implementation Status:** **Complete**  
 > **Scope:** Modular monolithic design, backend & frontend architecture, external provider abstractions, background processing (Celery + Redis), authentication, Gmail OAuth lifecycle, error handling, and configuration management.
 
 ---
@@ -10,7 +10,7 @@
 CaptureGrid uses a **modular monolithic architecture** organized into four top-level directories:
 - `frontend/` — React + TypeScript SPA
 - `backend/` — FastAPI modular monolith + Celery worker/beat entrypoints
-- `infrastructure/` — Docker Compose, container definitions, and local orchestration *(existing empty `intrastructure/` directory will be renamed to `infrastructure/` in Phase 1)*
+- `infrastructure/` — Container definitions (`backend.Dockerfile`, `frontend.Dockerfile`) orchestrated by root `docker-compose.yml` (`postgres`, `redis`, one-shot `migrate`, `api`, `worker`, `beat`, `frontend` on user-defined bridge network `capturegrid_net`)
 - `docs/` — Architecture, database, API, and development log documentation
 
 ```mermaid
@@ -77,14 +77,15 @@ backend/
 │   ├── versions/
 │   └── env.py
 ├── app/
-│   ├── main.py                  # FastAPI app factory, lifespan, middleware, exception handlers
+│   ├── main.py                  # FastAPI app factory (create_app), lifespan, CORS, X-Request-ID, handlers
 │   ├── core/
-│   │   ├── config.py            # Pydantic BaseSettings (env vars)
-│   │   ├── logging.py           # Structured JSON logging + request_id context
-│   │   ├── security.py          # Single-user password/JWT + Fernet token encryption
-│   │   ├── exceptions.py        # Domain exception hierarchy -> HTTP error responses
+│   │   ├── config.py            # Pydantic BaseSettings + startup AUTH_MODE/CORS validation
+│   │   ├── logging.py           # Structured JSON/pretty logging + request_id/task_id + redaction
+│   │   ├── redis.py             # Async & sync Redis client lifecycle helpers
+│   │   ├── security.py          # Password verify (pwdlib Argon2/bcrypt), JWT (jti/exp), CSRF helpers
+│   │   ├── exceptions.py        # Domain exception hierarchy -> canonical JSON error envelopes
 │   │   └── database.py          # SQLAlchemy 2.0 async (FastAPI) & sync (Celery) engines
-│   ├── providers/               # External integration interfaces & concrete adapters
+│   ├── providers/               # (Phases 2–5) External integration interfaces & concrete adapters
 │   │   ├── interfaces.py        # Protocol definitions
 │   │   ├── google_places.py
 │   │   ├── website_extractor.py
@@ -92,20 +93,22 @@ backend/
 │   │   ├── gemini_classifier.py
 │   │   └── gmail_client.py
 │   ├── modules/
-│   │   ├── auth/                # Single-user login/logout/session
-│   │   ├── discovery/           # Google Places search, CSV import, DiscoveryJob
-│   │   ├── leads/               # Companies, Contacts, Sources, Deduplication, Suppressions
-│   │   ├── enrichment/          # Website extraction orchestration
-│   │   ├── validation/          # Email verification orchestration & history
-│   │   ├── classification/      # Gemini classification & evidence management
-│   │   ├── templates/           # Email templates & placeholder rendering
-│   │   ├── campaigns/           # Campaigns, PDF attachments, review gate, EmailLog
-│   │   ├── integrations/        # Gmail OAuth lifecycle & sync triggers
-│   │   ├── reporting/           # Aggregated dashboard & funnel metrics
-│   │   └── settings/            # Single-user AppSetting defaults
+│   │   ├── health/              # [Phase 1] GET /api/v1/health/live & /ready
+│   │   ├── auth/                # [Phase 1] Single-user login/logout/me, CSRF & JWT jti revocation
+│   │   ├── jobs/                # [Phase 1] BackgroundJob two-phase dispatch, atomic claim & /jobs API
+│   │   ├── settings/            # [Phase 1 ORM model; Phase 6 REST API] Single-user AppSetting
+│   │   ├── discovery/           # [Phase 2] Google Places search, CSV import, DiscoveryJob
+│   │   ├── leads/               # [Phase 2] Companies, Contacts, Sources, Deduplication, Suppressions
+│   │   ├── enrichment/          # [Phase 3] Website extraction orchestration
+│   │   ├── validation/          # [Phase 3] Email verification orchestration & history
+│   │   ├── classification/      # [Phase 4] Gemini classification & evidence management
+│   │   ├── templates/           # [Phase 5] Email templates & placeholder rendering
+│   │   ├── campaigns/           # [Phase 5] Campaigns, PDF attachments, review gate, EmailLog
+│   │   ├── integrations/        # [Phase 5] Gmail OAuth lifecycle & sync triggers
+│   │   └── reporting/           # [Phase 6] Aggregated dashboard & funnel metrics
 │   └── workers/
-│       ├── celery_app.py        # Celery configuration, queues, Beat schedule
-│       └── tasks/               # Thin task wrappers delegating to domain services
+│       ├── celery_app.py        # Celery app, 4 queues, Beat 60s recovery schedule, signal hooks
+│       └── tasks/               # Thin Celery task wrappers (Phase 1: system.py)
 └── tests/
     ├── unit/
     └── integration/
@@ -333,7 +336,7 @@ All non-2xx responses from FastAPI use a consistent JSON format:
 - **Server State (TanStack Query):** Manages API fetching, caching, pagination keys, optimistic lead status updates, and automatic `3s` polling while any `BackgroundJob` is `pending` or `running`.
 - **Client State (Zustand):** Manages UI-only state: selected lead IDs for bulk actions/campaign creation, table filter drawers, sidebar collapse state, and auth session metadata.
 - **API Client (Axios):** Configured with `baseURL`, `withCredentials: true`, automatic `X-CSRF-Token` header attachment from the `csrf_token` cookie on mutating requests, response error interceptor normalizing backend `error` envelopes into toast notifications, and `401` redirect handling.
-- **UI System:** Tailwind CSS + `shadcn/ui` accessible primitives with TypeScript `strict: true`.
+- **UI System:** Tailwind CSS v4 (`@tailwindcss/vite`, CSS-first tokens in `frontend/src/index.css`) + minimal `shadcn/ui` accessible primitives with TypeScript `strict: true` (`PlaceholderPage` serves unimplemented Phase 2–6 module routes alongside `LoginPage` and `DashboardPage` inside `AppShell.tsx`).
 
 ### 8.2 Application Pages & Major Components
 

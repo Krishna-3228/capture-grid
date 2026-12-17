@@ -1,6 +1,7 @@
 # CaptureGrid — REST API Design
 
-> **Document Status:** Phase 0 — Frozen Implementation Specification  
+> **Document Status:** Phase 0 Specification (Frozen)  
+> **Phase 1 Implementation Coverage:** Sections `2` (`/health/live`, `/health/ready`), `3` (`/auth/login`, `/auth/logout`, `/auth/me`), and `4.5`–`4.6` (`/jobs`, `/jobs/{job_id}`, `/jobs/{job_id}/cancel`) are **implemented**. Sections `4.1`–`4.4` and `5`–`12` are **planned for Phases 2–6**. No public `POST /api/v1/jobs` creation endpoint exists (jobs are created internally via `BackgroundJobService.create_and_dispatch_job`).  
 > **Base Path:** `/api/v1`  
 > **Format:** JSON (`application/json`), except file uploads (`multipart/form-data`) and OAuth redirects.
 

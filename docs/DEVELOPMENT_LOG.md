@@ -1,6 +1,6 @@
 # CaptureGrid — Development Roadmap & Log
 
-> **Document Status:** Phase 0: **COMPLETE — FROZEN** | Next Authorized Phase: **Phase 1**  
+> **Document Status:** Phase 0: **COMPLETE — FROZEN** | Phase 1: **COMPLETE** | Next Authorized Phase: **Phase 2**  
 > **Workflow Rule:** Each phase must be planned, approved, implemented, tested, and reviewed before proceeding to the next phase.
 
 ---
@@ -19,7 +19,7 @@ flowchart LR
 
 ---
 
-### Phase 1: Foundation, Infrastructure, Core Backend, Database & Frontend Shell
+### Phase 1: Foundation, Infrastructure, Core Backend, Database & Frontend Shell *(Complete)*
 - **Scope:** Establish Docker Compose stack (PostgreSQL, Redis, FastAPI, Celery worker/beat, React Vite), rename `intrastructure/` to `infrastructure/`, configure `.env.example` (`AUTH_MODE=single_user` and `SMTP_CHECK_ENABLED=false` defaults) and `.gitignore`, implement core FastAPI scaffolding (config, structured logging, error envelope, async/sync SQLAlchemy 2.0, Alembic setup), initial database migration (`app_settings`, `background_jobs` with `dispatched_at`, pre-assigned `celery_task_id`, and 5 canonical statuses: `pending`, `running`, `completed`, `failed`, `cancelled`), single-user authentication (`AUTH_MODE=single_user` default; `disabled` rejected in production, HTTP-only JWT cookies with `Secure` in prod, Redis `jti` logout revocation, Double-Submit CSRF protection, explicit CORS origins with credentials), liveness/readiness health endpoints, Celery Beat undispatched-job recovery sweep, and React + TypeScript + Tailwind + shadcn/ui AppShell with routing.
 - **Dependencies:** Phase 0 freeze (complete).
 - **Expected Deliverables:**
@@ -45,7 +45,7 @@ flowchart LR
 
 ---
 
-### Phase 2: Lead Management, Deduplication & Business Discovery (Google Places + CSV)
+### Phase 2: Lead Management, Deduplication & Business Discovery (Google Places + CSV) *(Next Authorized Phase)*
 - **Scope:** Implement `companies`, `contacts`, `company_sources`, and `discovery_jobs` models & Alembic migration; Lead CRUD, search, filtering, pagination, status management, archival (`POST /leads/{id}/archive`) vs. guarded permanent deletion (`DELETE /leads/{id}?confirm=true`), duplicate detection & manual merge with conflict resolution (`google_place_id` strong match; `root_domain` and `(normalized_name, city, country)` potential duplicates without auto-merging solely on `root_domain`); `PlacesProvider` interface + `GooglePlacesProvider`; CSV import parser with resource limits (`5 MB`, `5,000` rows, UTF-8/fallback decoding, row-level errors) & background job execution; Frontend **Leads**, **Lead Details** (core view), and **Business Discovery** (Places + CSV) pages. Ensure static routes precede dynamic UUID routes.
 - **Dependencies:** Phase 1.
 - **Expected Deliverables:**
@@ -232,3 +232,81 @@ flowchart LR
   2. **Idempotency Crash Recovery:** Resolved crash windows between PostgreSQL persistence (`idempotency_keys` + `background_jobs`) and Celery/Redis dispatch. Added `dispatched_at` and pre-assigned deterministic `celery_task_id` on `background_jobs`, plus a `30s` `IDEMPOTENCY_DISPATCH_LEASE_SECONDS` window. Pre-dispatch crashes recover via stale-lease retry on repeated `Idempotency-Key` requests or Celery Beat's 60s recovery sweep (`dispatched_at IS NULL`); post-enqueue API crashes recover automatically when the worker's atomic `pending -> running` claim (or client retry observing `BackgroundJob.status != 'pending'`) finalizes `IdempotencyKey` to `completed`; duplicate Celery messages exit immediately under `SELECT ... FOR UPDATE` job/campaign locks.
 - **Documents Updated:** `docs/ARCHITECTURE.md`, `docs/DATABASE_DESIGN.md`, `docs/API_DESIGN.md`, `docs/DEVELOPMENT_LOG.md`.
 - **Formal Status:** **PHASE 0 COMPLETE — FROZEN — READY FOR PHASE 1**
+
+---
+
+### 2026-12-17 — Phase 1 Implementation & Closure Audit (`COMPLETE`)
+- **Completion Date:** 2026-12-17
+- **Commit References (Committed Phase 1 Units):**
+  - `4d5981f` — Unit 1: `chore: establish repository foundation` (`intrastructure/` -> `infrastructure/`, `.gitignore`, `.env.example`)
+  - `b280eab` — Unit 2: `feat(backend): add core infrastructure, database engines, and initial migration`
+  - `244303c` — Unit 3: `feat(backend): add health endpoints and single-user cookie JWT auth with CSRF and jti revocation`
+  - `1ad2497` — Unit 4: `feat(backend): add Celery worker, recovery sweep, and /api/v1/jobs endpoints`
+  - `7635edb` — Unit 5: `feat(frontend): initialize React, Vite, Tailwind v4, auth routing, and minimal AppShell`
+  - `ab82097` — Unit 6: `build(docker): add Dockerfiles, Compose stack with one-shot migrations, and fix Celery/redis runtime deps`
+- **Scope Implemented:**
+  - Repository foundation, environment template, and `.gitignore` protections.
+  - Core FastAPI factory (`uvicorn app.main:create_app --factory`), Pydantic settings validation, structured JSON/pretty logging with secret redaction, canonical JSON error envelope, and async/sync SQLAlchemy 2.0 engines.
+  - Initial Alembic revision `0001_phase1_core_tables` (`app_settings` singleton + `background_jobs`).
+  - Public liveness/readiness health endpoints, single-user cookie JWT authentication with Redis `jti` revocation and Double-Submit CSRF protection, explicit CORS with credentials, and `/api/v1/jobs/*` endpoints.
+  - Celery worker (4 queues: `default`, `discovery`, `enrichment`, `outreach`), Beat 60s `system.recover_undispatched_jobs` sweep, internal two-phase DB-first job dispatch, atomic `pending -> running` row claiming, terminal-state immutability, and cooperative cancellation.
+  - Minimal React 18 + Vite 6 + TypeScript (`strict: true`) + Tailwind CSS v4 (`@tailwindcss/vite`) frontend shell (`LoginPage`, `ProtectedRoute`, `AppShell`, `DashboardPage`, `PlaceholderPage`).
+  - Complete Docker Compose environment (`postgres`, `redis`, one-shot `migrate`, `api`, `worker`, `beat`, `frontend`) on user-defined bridge network `capturegrid_net` (`driver: bridge`).
+- **Database Migrations Applied:**
+  - `0001_phase1_core_tables`: creates `app_settings` (with `ck_app_settings_singleton_id` and seeded row `id = 1`) and `background_jobs` (with `ck_background_jobs_valid_status` and 3 indexes including partial undispatched index).
+- **API Endpoints Implemented:**
+  - `GET /api/v1/health/live` (public, no DB/Redis dependencies)
+  - `GET /api/v1/health/ready` (public, verifies PostgreSQL `SELECT 1` & Redis `PING`, returns `503` if degraded)
+  - `POST /api/v1/auth/login` (public, CSRF-exempt)
+  - `POST /api/v1/auth/logout` (session + CSRF protected, writes `revoked_jti:{jti}` to Redis with remaining TTL)
+  - `GET /api/v1/auth/me` (public session inspection + `csrf_token` cookie refresh)
+  - `GET /api/v1/jobs`, `GET /api/v1/jobs/{job_id}`, `POST /api/v1/jobs/{job_id}/cancel` (session + CSRF protected, `UUID` path validation, `409 Conflict` on terminal cancel)
+- **Automated Tests & Checks Executed:**
+  - Backend: `.venv/bin/pytest -v` (**30 passed** across unit & integration suites), `.venv/bin/ruff check app tests alembic` (clean), `.venv/bin/mypy app tests` (strict mode clean across 41 source files).
+  - Frontend: `npm run typecheck` (`tsc --noEmit && tsc -p tsconfig.node.json --noEmit`, 0 errors), `npm run build` (`vite build` clean), `npm test` (`vitest run`, **6 passed** including unauthenticated redirect, AppShell active jobs badge, Axios `X-CSRF-Token`/error normalization, login error alert & logout flow, 5xx/network vs `401` session state distinction + retry, and active-session preservation on background outage).
+- **Live Docker Compose Verification Results:**
+  - `migrate` runs `alembic upgrade head` cleanly (`0001_phase1_core_tables (head)`); `alembic downgrade base` & `upgrade head` round-trip verified against PostgreSQL 16.
+  - All services (`postgres`, `redis`, `api`, `worker`, `beat`, `frontend`) reach `healthy`; `capture-grid_capturegrid_net` verified as `Driver=bridge Internal=false` with outbound DNS resolution working.
+  - Verified `/api/v1/health/live` (`200`), `/api/v1/health/ready` (`200` healthy / `503` when Redis stopped), `frontend` serving `http://localhost:5173` (`200`), live `single_user` login/CSRF/`jti` revocation, Celery `system.health_ping` completion, cooperative cancellation, terminal `409 Conflict`, and undispatched job recovery sweep (`beat` firing every 60s).
+- **Browser Console `file:///` Security Error Investigation:**
+  - Investigated `Security Error: Content at http://localhost:5173/ may not load or link to file:///`: verified zero `file://` references exist in CaptureGrid source code, `vite.config.ts`, `index.html`, built `frontend/dist/`, or Vite inline/dependency source maps (`sourceRoot=""`, relative paths). The warning originates externally from the browser environment (e.g., Firefox extension/DevTools) rather than CaptureGrid.
+- **Known Limitations & Deferred Technical Debt:**
+  - **Minor:** Offline `pytest` job integration tests run against in-memory repository doubles rather than an ephemeral test PostgreSQL/Redis instance (covered via live Docker Compose E2E checks).
+  - **Informational (Configurable Production Setting):** `COOKIE_SECURE` defaults to `false` for local HTTP development in `.env.example`; operators must set `COOKIE_SECURE=true` in production HTTPS deployments.
+  - **Phase 2–6 Scope Excluded:** No business entities (`companies`, `contacts`, `discovery_jobs`, etc.) or future-phase integrations are implemented yet.
+- **Formal Status:** **PHASE 1 COMPLETE — READY FOR PHASE 2**
+
+---
+
+## 2. Phase 2 Handoff (Leads Management & Business Discovery)
+
+1. **Current Repository State:**
+   - Phase 0 specs frozen; Phase 1 (`Units 1–7`) implemented, audited, and verified cleanly on `master` (`ab82097` + Phase 1 closure docs/test updates).
+2. **Completed Phase 1 Functionality:**
+   - FastAPI factory + settings/logging/error envelope, PostgreSQL/Redis connections, Alembic `0001_phase1_core_tables` (`app_settings`, `background_jobs`), `/api/v1/health/*`, single-user JWT cookie auth + Redis `jti` revocation + Double-Submit CSRF, Celery 4-queue worker + 60s Beat recovery sweep + two-phase DB dispatch + atomic claim, `/api/v1/jobs/*`, React/Vite/Tailwind v4 `AppShell`, and full Docker Compose stack.
+3. **Relevant Architectural Decisions:**
+   - `uvicorn app.main:create_app --factory` (no module-level FastAPI `app` singleton).
+   - Two-phase DB-first dispatch via `BackgroundJobService.create_and_dispatch_job` (`JOB_TASK_ROUTES` in `app/modules/jobs/dispatch.py`); no public `POST /api/v1/jobs` endpoint.
+   - Celery tasks use synchronous SQLAlchemy sessions (`sync_session_scope`, `SyncJobRepository`) and atomic SQL `pending -> running` claim (`claim_pending_job`).
+   - Static FastAPI routes must be registered before dynamic `/resource/{id}` (`UUID` typed) routes.
+   - Frontend uses Tailwind CSS v4 via `@tailwindcss/vite` + `src/index.css` only (no v3 config).
+4. **Important File Locations:**
+   - Backend entrypoint & core: `backend/app/main.py`, `backend/app/core/{config,database,exceptions,logging,redis,security}.py`
+   - Jobs & workers: `backend/app/modules/jobs/{models,schemas,dispatch,repository,service,router}.py`, `backend/app/workers/{celery_app.py,tasks/system.py}`
+   - Frontend shell & API client: `frontend/src/lib/api.ts`, `frontend/src/stores/authStore.ts`, `frontend/src/hooks/{useAuth,useJobs}.ts`, `frontend/src/layouts/AppShell.tsx`, `frontend/src/App.tsx`
+   - Orchestration: `docker-compose.yml`, `infrastructure/{backend,frontend}.Dockerfile`, `.env.example`
+5. **Existing Database Schema & Migration Revision:**
+   - Current Alembic head: `0001_phase1_core_tables` (`app_settings` with seeded `id=1`, `background_jobs`). Next Phase 2 migration must set `down_revision = "0001_phase1_core_tables"`.
+6. **Starting the Development Environment:**
+   - `docker compose up -d` (auto-runs `migrate`, starts `postgres`, `redis`, `api` on `:8000`, `worker`, `beat`, `frontend` on `:5173`).
+7. **Running Verification Suites:**
+   - Backend: `cd backend && .venv/bin/pytest -v && .venv/bin/ruff check app tests alembic && .venv/bin/mypy app tests`
+   - Frontend: `cd frontend && npm run typecheck && npm run build && npm test`
+8. **Known Limitations & Technical Debt:**
+   - Offline pytest uses fake DB/Redis doubles for fast isolated runs; Docker Compose runs against real PostgreSQL 16 and Redis 7.
+   - In `.env`, wrap Argon2/bcrypt hashes (`ADMIN_PASSWORD_HASH`) in single quotes `'...'` for Docker Compose interpolation safety.
+9. **Phase 2 Scope & Dependencies:**
+   - **Dependencies:** Phase 1 core (`BackgroundJob`, `JOB_TASK_ROUTES`, Celery `discovery` queue, `AppShell`, Axios CSRF client).
+   - **Scope:** `companies`, `contacts`, `company_sources`, and `discovery_jobs` models & Alembic migration; Leads CRUD/search/filtering/pagination, archival vs guarded permanent delete (`409` on outreach history); deduplication (`google_place_id` strong match, candidate pairs on `root_domain` / `(normalized_name, city, country)` without auto-merge solely on `root_domain`) & manual merge; `PlacesProvider` (`GooglePlacesProvider`); CSV import parser (`5 MB`, `5,000` rows, UTF-8/fallback, per-row errors in `BackgroundJob.error_details`); Celery `discovery` tasks; and Frontend **Business Discovery**, **Leads**, and **Lead Details** pages replacing placeholders.
+10. **Recommended First Step for Phase 2:**
+    - Inspect `AGENTS.md`, `docs/DATABASE_DESIGN.md` (§3.2–3.5 & §4), and `docs/API_DESIGN.md` (§4.1–4.4 & §5), then design the Phase 2 database migration (`0002_leads_and_discovery`) and domain normalization utilities (domain, company name, duplicate signals) before implementing API routes and UI pages.
