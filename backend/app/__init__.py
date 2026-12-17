@@ -1,0 +1,1 @@
+"""CaptureGrid backend application package."""
